@@ -411,7 +411,7 @@ export default {
   uninstallAllInstances: 'すべてのインスタンスをアンインストール',
   uninstallAllInstancesTip: 'チェックするとこのマシンのすべてのインスタンスをアンインストールし（--all と同等）、インスタンス名は無視されます。',
   instanceNameInvalid: 'インスタンス名に使用できるのは英字、数字、アンダースコア、ハイフンのみで、最大 32 文字です。他の文字は無視されます',
-  installVersionTip: '最新版は https://github.com/huilang-me/cfsm-agent/releases から取得してください',
+  installVersionTip: '最新版は https://github.com/libo0118/cfsm-agent/releases から取得してください',
   dockerVersionTip: 'Docker イメージタグ。デフォルトは latest',
   ghProxyPlaceholder: '直接接続',
   pingNodes: 'Ping ノード',

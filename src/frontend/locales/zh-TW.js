@@ -411,7 +411,7 @@ export default {
   uninstallAllInstances: '卸載全部實例',
   uninstallAllInstancesTip: '勾選後卸載本機所有實例（等同 --all），此時會忽略實例名稱。',
   instanceNameInvalid: '實例名稱僅支援字母、數字、底線與連字號，最多 32 個字元，其他字元會被忽略',
-  installVersionTip: '透過 https://github.com/huilang-me/cfsm-agent/releases 取得版本號',
+  installVersionTip: '透過 https://github.com/libo0118/cfsm-agent/releases 取得版本號',
   dockerVersionTip: 'Docker 映像標籤（tag），預設 latest',
   ghProxyPlaceholder: '海外直連即可',
   pingNodes: 'Ping 節點',

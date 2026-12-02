@@ -22,7 +22,7 @@ const readSource = (relativePath) => readFileSync(resolve(root, relativePath), '
 const HOST = 'https://api.test'
 const SECRET = 'sec123'
 const SERVER_ID = 'SID'
-const RAW_BASE = 'https://raw.githubusercontent.com/huilang-me/cfsm-agent/main'
+const RAW_BASE = 'https://raw.githubusercontent.com/libo0118/cfsm-agent/main'
 const trans = {
   dedicatedUserUninstallUnsupported: 'unsupported',
   nonRootUninstallUserMissing: 'missing',
@@ -193,7 +193,7 @@ test('custom install command: docker ignores the instance name', () => {
     '  -v cf-probe-data:/data \\',
     '  -v /etc/os-release:/etc/os-release:ro \\',
     `  -e SERVER_ID='${SERVER_ID}' -e SECRET='${SECRET}' -e WORKER_URL='${HOST}/update' -e UA='myUA' \\`,
-    '  ghcr.io/huilang-me/cfsm-agent:1.1.4'
+    '  ghcr.io/libo0118/cfsm-agent:1.1.4'
   ].join('\n')
   assert.equal(
     buildCustomInstallCommand({

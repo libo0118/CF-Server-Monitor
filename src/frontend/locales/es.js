@@ -411,7 +411,7 @@ export default {
   uninstallAllInstances: 'Desinstalar todas las instancias',
   uninstallAllInstancesTip: 'Si se marca, desinstala todas las instancias de esta máquina (equivalente a --all) e ignora el nombre de instancia.',
   instanceNameInvalid: 'Los nombres de instancia solo permiten letras, dígitos, guiones bajos y guiones, hasta 32 caracteres; se ignoran los demás caracteres',
-  installVersionTip: 'Obtén la última versión en https://github.com/huilang-me/cfsm-agent/releases',
+  installVersionTip: 'Obtén la última versión en https://github.com/libo0118/cfsm-agent/releases',
   dockerVersionTip: 'Tag de la imagen Docker; por defecto, latest',
   ghProxyPlaceholder: 'Directo',
   pingNodes: 'Nodos de Ping',
