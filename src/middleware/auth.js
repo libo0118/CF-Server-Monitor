@@ -6,7 +6,8 @@ export const AUTH_COOKIE_NAME = 'cfsm_auth';
 // 与登录态同步出现的标记 cookie，供 Cloudflare 安全规则放行已登录用户使用。
 // 注意：它是全员共享的静态值，只能当作降噪标记，不能当作访问凭证。
 export const UA_COOKIE_NAME = 'cfsm_ua';
-export const AUTH_COOKIE_MAX_AGE = 604800;
+// 400 days (browser maximum cookie Max-Age per RFC 6265bis); combined with non-expiring JWT in localStorage.
+export const AUTH_COOKIE_MAX_AGE = 34560000;
 const TOKEN_QUERY_KEYS = ['token', 'auth_token', 'ws_token'];
 
 async function generateKeyFromSecret(secret) {
@@ -114,8 +115,7 @@ async function verifyToken(token, env, sys) {
 export async function generateToken(env, sys) {
   const payload = {
     sub: 'admin',
-    iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + 604800
+    iat: Math.floor(Date.now() / 1000)
   };
 
   const secret = getJwtSecret(env, sys);
