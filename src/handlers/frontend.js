@@ -12,7 +12,7 @@ import {
   stripCspMeta,
   injectApiBase
 } from '../utils/csp.js';
-import { checkAuth } from '../middleware/auth.js';
+import { checkAuth, hasAppPasswordAccess } from '../middleware/auth.js';
 
 const IMMUTABLE_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const PREVIEW_COOKIE = 'cfsm_theme_preview';
@@ -525,6 +525,16 @@ export async function serveFrontend(request, env, settings = null) {
   }
 
   if (!shouldUseBuiltinFrontend(path) && effectiveThemeUrl) {
+    if (settings.is_public !== 'true') {
+      const canViewPrivate = await checkAuth(request, env, settings) || hasAppPasswordAccess(request, settings);
+      if (!canViewPrivate) {
+        const loginUrl = new URL(request.url);
+        loginUrl.pathname = '/admin';
+        loginUrl.search = '';
+        loginUrl.hash = '';
+        return Response.redirect(loginUrl.toString(), 302);
+      }
+    }
     const themeHtml = await loadThemeIndex(effectiveThemeUrl);
     if (themeHtml) {
       return buildHtmlResponse(themeHtml, settings, request, env, previewThemeUrl);
