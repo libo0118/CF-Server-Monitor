@@ -19,6 +19,7 @@ function makeSettings(overrides = {}) {
     tg_bot_token: 'test-token',
     tg_chat_id: 'test-chat',
     notification_timezone: 'UTC',
+    notification_quiet_hours_enabled: 'false',
     notification_template: DEFAULT_NOTIFICATION_TEMPLATE,
     resource_alert_rules: [{ id: 'cpu', metric: 'cpu', threshold: 80, intervalMinutes: 5 }],
     ...overrides

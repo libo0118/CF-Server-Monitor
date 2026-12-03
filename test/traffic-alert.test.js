@@ -20,6 +20,7 @@ function makeSiteSettings(overrides = {}) {
     notification_webhook_url: 'https://example.com/hook',
     notification_webhook_method: 'POST',
     notification_webhook_format: 'json',
+    notification_quiet_hours_enabled: 'false',
     ...overrides
   };
 }

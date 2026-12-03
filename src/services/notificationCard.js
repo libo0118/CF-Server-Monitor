@@ -64,7 +64,11 @@ function compactMetricValue(metric, rawValue, fallbackText) {
   return String(fallbackText || '').replace(/\s+/g, '').trim();
 }
 
-function getEventPalette(eventKind) {
+function getEventPalette(eventKind, digestSeverity = '') {
+  if (eventKind === 'quiet_digest') {
+    const palette = PALETTES[digestSeverity] || PALETTES.info;
+    return { ...palette, statusBadge: '夜间汇总' };
+  }
   if (eventKind === 'offline' || eventKind === 'resource_alert') {
     return {
       ...PALETTES.danger,
@@ -149,6 +153,12 @@ export function buildNotificationSummary(context = {}, _settings = {}) {
   if (eventKind === 'renewed') {
     return count > 1 || items.length > 1 ? `${first} 等${count}台已续费` : `${first} 已自动续费`;
   }
+  if (eventKind === 'quiet_digest') {
+    if (count === 1 && context.firstSummary) {
+      return `夜间汇总 · ${String(context.firstSummary).trim()}`;
+    }
+    return `夜间通知汇总（${count}条）`;
+  }
   if (eventKind === 'test') return '告警通知测试正常';
   const cleanEvent = String(context.event || '').replace(/【[^】]*】/g, '').replace(/^[\s✅⚠️❌ℹ️📈•-]+/u, '').trim() || '状态通知';
   const hasRealClient = Boolean(first && first !== 'CF Server Monitor' && first !== '服务器');
@@ -190,23 +200,33 @@ function fallbackCardItems(context, palette) {
 
 export function buildNotificationHtmlCard(context = {}, _settings = {}) {
   const eventKind = String(context.eventKind || context.event_kind || '').trim();
-  const palette = getEventPalette(eventKind);
+  const palette = getEventPalette(eventKind, context.digestSeverity);
   const event = String(context.event || '状态通知');
   const time = String(context.time || '');
   const rawItems = Array.isArray(context.items) && context.items.length > 0 ? context.items : fallbackCardItems(context, palette);
   const count = Number(context.count) > 0 ? Number(context.count) : rawItems.length;
-  const countText = count > 1 ? `<span style='color:#6b7280;font-weight:400;'> · ${count} 台</span>` : '';
+  const countUnit = eventKind === 'quiet_digest' ? '条' : '台';
+  const windowLabel = eventKind === 'quiet_digest' && context.quietWindow
+    ? `（静默 ${escapeHtml(context.quietWindow)}）`
+    : '';
+  const countText = (count > 1 || eventKind === 'quiet_digest')
+    ? `<span style='color:#6b7280;font-weight:400;'> · ${count} ${countUnit}${windowLabel}</span>`
+    : '';
 
   const headerRow = `<table style='width:100%;border-collapse:collapse;border-bottom:1px solid #e5e7eb;'><tr><td style='padding:0 0 8px 0;font-size:13px;color:#374151;vertical-align:middle;'><span style='display:inline-block;width:7px;height:7px;border-radius:50%;background:${palette.color};vertical-align:middle;margin-right:7px;'></span><span style='vertical-align:middle;font-weight:600;'>${escapeHtml(event)}</span>${countText}</td><td style='padding:0 0 8px 0;font-size:12px;color:#6b7280;text-align:right;vertical-align:middle;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap;'>${escapeHtml(time)}</td></tr></table>`;
 
   const itemsHtml = rawItems.map((item, idx) => {
-    const meta = [item.group, item.region].filter(Boolean).join(' / ');
+    const itemColor = item.statusColor || palette.color;
+    const itemPalette = itemColor === palette.color ? palette : { ...palette, color: itemColor };
+    const metaParts = [item.group, item.region].filter(Boolean);
+    const meta = metaParts.join(' / ');
     const metaHtml = meta ? `<span style='margin-left:8px;font-size:12px;font-weight:400;color:#6b7280;'>${escapeHtml(meta)}</span>` : '';
+    const eventTimeHtml = item.eventTime ? `<span style='margin-left:8px;font-size:12px;font-weight:400;color:#6b7280;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;'>${escapeHtml(item.eventTime)}</span>` : '';
     const statusText = escapeHtml(item.statusLabel || palette.statusBadge);
-    const metricsHtml = Array.isArray(item.metrics) ? item.metrics.map(m => renderMetricBlock(m, palette)).join('') : '';
+    const metricsHtml = Array.isArray(item.metrics) ? item.metrics.map(m => renderMetricBlock(m, itemPalette)).join('') : '';
     const rowsHtml = renderRowsTable(item.rows);
     const borderBottom = idx === rawItems.length - 1 ? '' : 'border-bottom:1px solid #f3f4f6;';
-    return `<div style='padding:12px 0;${borderBottom}'><table style='width:100%;border-collapse:collapse;'><tr><td style='padding:0;vertical-align:baseline;'><span style='font-size:15px;font-weight:600;color:#111827;'>${escapeHtml(item.name || '服务器')}</span>${metaHtml}</td><td style='padding:0;text-align:right;vertical-align:baseline;white-space:nowrap;font-size:12px;font-weight:600;color:${palette.color};'>${statusText}</td></tr></table>${metricsHtml}${rowsHtml}</div>`;
+    return `<div style='padding:12px 0;${borderBottom}'><table style='width:100%;border-collapse:collapse;'><tr><td style='padding:0;vertical-align:baseline;'><span style='font-size:15px;font-weight:600;color:#111827;'>${escapeHtml(item.name || '服务器')}</span>${metaHtml}${eventTimeHtml}</td><td style='padding:0;text-align:right;vertical-align:baseline;white-space:nowrap;font-size:12px;font-weight:600;color:${itemColor};'>${statusText}</td></tr></table>${metricsHtml}${rowsHtml}</div>`;
   }).join('');
 
   return `<div style='font-family:-apple-system,BlinkMacSystemFont,Segoe UI,PingFang SC,Microsoft YaHei,sans-serif;max-width:640px;color:#111827;font-size:14px;line-height:1.6;'>${headerRow}${itemsHtml}</div>`;

@@ -78,7 +78,8 @@ test('monthly traffic alert sends a Spanish Telegram message', async () => {
     tg_bot_token: '123:abc',
     tg_chat_id: '42',
     traffic_alert_threshold: '80',
-    notification_language: 'es'
+    notification_language: 'es',
+    notification_quiet_hours_enabled: 'false'
   };
   const db = {
     prepare(sql) {

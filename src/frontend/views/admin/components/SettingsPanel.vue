@@ -512,6 +512,28 @@
         </div>
 
         <div class="form-row">
+          <div class="form-group flex-1 checkbox-item">
+            <input type="checkbox" id="cfg_notification_quiet_hours_enabled" v-model="settings.notification_quiet_hours_enabled">
+            <label for="cfg_notification_quiet_hours_enabled">{{ trans.notificationQuietHours || '夜间静默推送' }}</label>
+            <HelpTooltip :text="trans.notificationQuietHoursTip || '静默时段内的告警暂存队列，静默结束后统一合并为一条摘要推送（手动测试通知不受限制）。'" />
+          </div>
+
+          <div v-if="settings.notification_quiet_hours_enabled" class="form-group flex-1">
+            <label class="form-label">{{ trans.notificationQuietStart || '静默开始时间' }}</label>
+            <select v-model="settings.notification_quiet_start" class="form-select">
+              <option v-for="hour in expireNotificationHourOptions" :key="hour" :value="hour">{{ String(hour).padStart(2, '0') }}:00</option>
+            </select>
+          </div>
+
+          <div v-if="settings.notification_quiet_hours_enabled" class="form-group flex-1">
+            <label class="form-label">{{ trans.notificationQuietEnd || '静默结束（早间推送）' }}</label>
+            <select v-model="settings.notification_quiet_end" class="form-select">
+              <option v-for="hour in expireNotificationHourOptions" :key="hour" :value="hour">{{ String(hour).padStart(2, '0') }}:00</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
           <div class="form-group flex-1">
             <label class="form-label">{{ trans.notificationTemplate || 'Notification Template' }}</label>
             <textarea

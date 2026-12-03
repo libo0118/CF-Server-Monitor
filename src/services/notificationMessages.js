@@ -11,6 +11,7 @@ const NOTIFICATION_MESSAGES = {
       trafficAlert: '月流量告警',
       expiring: '服务器到期提醒',
       renewed: '服务器自动续费成功',
+      quietDigest: '夜间通知汇总',
       test: '测试通知'
     },
     metrics: { netIn: '下行网速', netOut: '上行网速', netTotal: '总网速', tcpConn: 'TCP 连接数', udpConn: 'UDP 连接数' },
@@ -33,6 +34,7 @@ const NOTIFICATION_MESSAGES = {
       trafficAlert: '月流量告警',
       expiring: '伺服器到期提醒',
       renewed: '伺服器自動續費成功',
+      quietDigest: '夜間通知彙總',
       test: '測試通知'
     },
     metrics: { netIn: '下行網速', netOut: '上行網速', netTotal: '總網速', tcpConn: 'TCP 連線數', udpConn: 'UDP 連線數' },
@@ -55,6 +57,7 @@ const NOTIFICATION_MESSAGES = {
       trafficAlert: 'Monthly Traffic Alert',
       expiring: 'Server Expiration Reminder',
       renewed: 'Server Auto-Renewed',
+      quietDigest: 'Overnight Notification Digest',
       test: 'Test Notification'
     },
     metrics: { netIn: 'Download Speed', netOut: 'Upload Speed', netTotal: 'Total Speed', tcpConn: 'TCP Connections', udpConn: 'UDP Connections' },
@@ -77,6 +80,7 @@ const NOTIFICATION_MESSAGES = {
       trafficAlert: '月間トラフィックアラート',
       expiring: 'サーバー有効期限リマインダー',
       renewed: 'サーバー自動更新完了',
+      quietDigest: '夜間通知まとめ',
       test: 'テスト通知'
     },
     metrics: { netIn: '下り速度', netOut: '上り速度', netTotal: '合計速度', tcpConn: 'TCP 接続数', udpConn: 'UDP 接続数' },
@@ -99,6 +103,7 @@ const NOTIFICATION_MESSAGES = {
       trafficAlert: 'Peringatan Trafik Bulanan',
       expiring: 'Pengingat Kedaluwarsa Server',
       renewed: 'Server Diperpanjang Otomatis',
+      quietDigest: 'Ringkasan Notifikasi Malam',
       test: 'Notifikasi Uji'
     },
     metrics: { netIn: 'Kecepatan Unduh', netOut: 'Kecepatan Unggah', netTotal: 'Kecepatan Total', tcpConn: 'Koneksi TCP', udpConn: 'Koneksi UDP' },
@@ -121,6 +126,7 @@ const NOTIFICATION_MESSAGES = {
       trafficAlert: 'Alerte de trafic mensuel',
       expiring: 'Rappel d’expiration du serveur',
       renewed: 'Serveur renouvelé automatiquement',
+      quietDigest: 'Résumé des notifications nocturnes',
       test: 'Notification de test'
     },
     metrics: { netIn: 'Débit descendant', netOut: 'Débit montant', netTotal: 'Débit total', tcpConn: 'Connexions TCP', udpConn: 'Connexions UDP' },
@@ -143,6 +149,7 @@ const NOTIFICATION_MESSAGES = {
       trafficAlert: 'Alerta de tráfico mensual',
       expiring: 'Recordatorio de vencimiento del servidor',
       renewed: 'Servidor renovado automáticamente',
+      quietDigest: 'Resumen de notificaciones nocturnas',
       test: 'Notificación de prueba'
     },
     metrics: { netIn: 'Velocidad de descarga', netOut: 'Velocidad de subida', netTotal: 'Velocidad total', tcpConn: 'Conexiones TCP', udpConn: 'Conexiones UDP' },

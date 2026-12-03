@@ -1,6 +1,9 @@
 import { getLatestTimestampsForAllServers } from '../database/schema.js';
 import { clearServersListCache, getAllServers } from '../utils/cache.js';
 import {
+  DEFAULT_NOTIFICATION_QUIET_END,
+  DEFAULT_NOTIFICATION_QUIET_HOURS_ENABLED,
+  DEFAULT_NOTIFICATION_QUIET_START,
   DEFAULT_NOTIFICATION_TEMPLATE,
   getExpireReminderDays,
   getResourceAlertConfig,
@@ -9,6 +12,7 @@ import {
   loadSiteSettings,
   normalizeExpireNotificationTime,
   normalizeBooleanSetting,
+  normalizeNotificationQuietHour,
   normalizeNotificationTemplate,
   normalizeNotificationTimezone,
   normalizeNotificationWebhookBody,
@@ -39,10 +43,18 @@ import { buildNotificationSummary, buildNotificationHtmlCard } from './notificat
 const RESOURCE_ALERT_STATE_ACTIVE = 'active';
 const RESOURCE_ALERT_STATE_RECOVERED = 'recovered';
 const RESOURCE_ALERT_STATE_KEY = 'resource_alert_state';
+const NOTIFICATION_QUIET_QUEUE_KEY = 'notification_quiet_queue';
+const NOTIFICATION_QUIET_QUEUE_MAX_ITEMS = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // 记录本 isolate 是否已确认资源告警状态为空，避免每分钟重复执行一次 DELETE
 let resourceAlertStateKnownEmpty = false;
+// 记录本 isolate 在非静默时段是否已确认夜间队列为空，避免白天每分钟查询 D1
+let quietQueueKnownEmpty = false;
+
+export function resetQuietNotificationQueueCache() {
+  quietQueueKnownEmpty = false;
+}
 
 function getZonedDateParts(timestamp = Date.now(), timezone = 'UTC') {
   const date = new Date(timestamp);
@@ -90,6 +102,41 @@ function isExpireNotificationTimeDue(settings = {}, timestamp = Date.now()) {
   const parts = getZonedDateParts(timestamp, settings.notification_timezone);
   if (!parts) return false;
   return Number(parts.hour) === Number(normalizeExpireNotificationTime(settings.expire_notification_time));
+}
+
+export function isNotificationQuietHoursEnabled(settings = {}) {
+  return normalizeBooleanSetting(
+    settings?.notification_quiet_hours_enabled,
+    DEFAULT_NOTIFICATION_QUIET_HOURS_ENABLED
+  ) === 'true';
+}
+
+export function getNotificationQuietWindow(settings = {}) {
+  const start = Number(
+    normalizeNotificationQuietHour(settings?.notification_quiet_start, DEFAULT_NOTIFICATION_QUIET_START)
+  );
+  const end = Number(
+    normalizeNotificationQuietHour(settings?.notification_quiet_end, DEFAULT_NOTIFICATION_QUIET_END)
+  );
+  const pad = value => String(value).padStart(2, '0');
+  return {
+    start,
+    end,
+    label: `${pad(start)}:00–${pad(end)}:00`
+  };
+}
+
+export function isNotificationQuietTime(settings = {}, timestamp = Date.now()) {
+  if (!isNotificationQuietHoursEnabled(settings)) return false;
+  const { start, end } = getNotificationQuietWindow(settings);
+  if (start === end) return false;
+  const parts = getZonedDateParts(timestamp, settings?.notification_timezone);
+  if (!parts) return false;
+  const hour = Number(parts.hour);
+  if (start > end) {
+    return hour >= start || hour < end;
+  }
+  return hour >= start && hour < end;
 }
 
 function getZonedDateSerial(timestamp, timezone) {
@@ -590,8 +637,15 @@ function buildNotificationContext(settings, msg, context = {}) {
     time: context.time || now,
     event_kind: String(context.eventKind || '')
   };
-  const summary = String(context.summary || buildNotificationSummary({ ...baseContext, eventKind: context.eventKind, items: context.items }, settings));
-  const html_card = buildNotificationHtmlCard({ ...baseContext, eventKind: context.eventKind, items: context.items, summary }, settings);
+  const summary = String(context.summary || buildNotificationSummary({ ...baseContext, eventKind: context.eventKind, items: context.items, firstSummary: context.firstSummary }, settings));
+  const html_card = buildNotificationHtmlCard({
+    ...baseContext,
+    eventKind: context.eventKind,
+    items: context.items,
+    summary,
+    digestSeverity: context.digestSeverity,
+    quietWindow: context.quietWindow
+  }, settings);
   return {
     ...baseContext,
     summary,
@@ -786,7 +840,7 @@ export async function evaluateTrafficAlert(env, server, metrics, hooks = {}) {
       threshold: effectivePct
     });
     const msg = `${serverName}  ${usage}`;
-    const err = await sendNotification(settings, msg, {
+    const err = await dispatchOrQueueNotification(env.DB, settings, msg, {
       event: messages.events.trafficAlert,
       eventKind: 'traffic_alert',
       emoji: '📈',
@@ -929,6 +983,201 @@ async function sendSmtpNotification(settings, context, formattedMsg) {
   } catch (e) {
     return `SMTP 邮件通知发送失败: ${e.message}`;
   }
+}
+
+function getQuietItemStatusColor(eventKind) {
+  if (eventKind === 'offline' || eventKind === 'resource_alert') return '#dc2626';
+  if (eventKind === 'recovered' || eventKind === 'resource_recovered' || eventKind === 'renewed') return '#16a34a';
+  if (eventKind === 'traffic_alert' || eventKind === 'expiring') return '#d97706';
+  return '#374151';
+}
+
+function getQuietDigestSeverity(entries = []) {
+  const kinds = entries.map(item => String(item?.eventKind || ''));
+  if (kinds.some(kind => kind === 'offline' || kind === 'resource_alert')) return 'danger';
+  if (kinds.some(kind => kind === 'traffic_alert' || kind === 'expiring')) return 'warning';
+  if (kinds.length > 0 && kinds.every(kind => kind === 'recovered' || kind === 'resource_recovered' || kind === 'renewed')) {
+    return 'success';
+  }
+  return 'info';
+}
+
+async function loadQuietNotificationQueue(db) {
+  if (!db) return [];
+  const row = await db.prepare(
+    'SELECT value FROM settings WHERE key = ?'
+  ).bind(NOTIFICATION_QUIET_QUEUE_KEY).first();
+  if (!row || !row.value) return [];
+  try {
+    const parsed = JSON.parse(row.value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+async function saveQuietNotificationQueue(db, queue) {
+  if (!db) return;
+  const trimmed = Array.isArray(queue) ? queue.slice(-NOTIFICATION_QUIET_QUEUE_MAX_ITEMS) : [];
+  if (trimmed.length === 0) {
+    await clearQuietNotificationQueue(db);
+    return;
+  }
+  await db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).bind(NOTIFICATION_QUIET_QUEUE_KEY, JSON.stringify(trimmed)).run();
+  quietQueueKnownEmpty = false;
+}
+
+export async function clearQuietNotificationQueue(db) {
+  if (!db) return false;
+  const result = await db.prepare(
+    'DELETE FROM settings WHERE key = ?'
+  ).bind(NOTIFICATION_QUIET_QUEUE_KEY).run();
+  quietQueueKnownEmpty = true;
+  return getD1Changes(result) > 0;
+}
+
+async function enqueueQuietNotification(db, settings, msg, notificationContext = {}, now = Date.now()) {
+  const timeText = notificationContext.time || formatNotificationTime(now, settings);
+  const clients = normalizeNotificationClients(notificationContext);
+  const summary = String(
+    notificationContext.summary || buildNotificationSummary({ ...notificationContext, time: timeText }, settings)
+  );
+  const entry = {
+    ts: now,
+    time: timeText,
+    event: notificationContext.event || inferNotificationEvent(msg, getNotificationMessages(settings).events.notification),
+    eventKind: String(notificationContext.eventKind || ''),
+    emoji: notificationContext.emoji || '',
+    summary,
+    message: notificationContext.message || String(msg || ''),
+    clients,
+    count: Number(notificationContext.count) > 0 ? Number(notificationContext.count) : (clients.length || 1),
+    items: Array.isArray(notificationContext.items) ? notificationContext.items : []
+  };
+  const queue = await loadQuietNotificationQueue(db);
+  queue.push(entry);
+  await saveQuietNotificationQueue(db, queue);
+  debug(`[QuietHours] 静默时段暂存通知(${queue.length}): ${summary}`);
+  return undefined;
+}
+
+function buildQuietDigestPayload(settings, queue, now = Date.now()) {
+  const messages = getNotificationMessages(settings);
+  const windowInfo = getNotificationQuietWindow(settings);
+  const allClients = [];
+  const seenClients = new Set();
+  const cardItems = [];
+  const summaryLines = [];
+
+  for (const entry of queue) {
+    const color = getQuietItemStatusColor(entry.eventKind);
+    const shortTime = String(entry.time || '').slice(-8) || formatNotificationTime(entry.ts || now, settings);
+    const entryClients = Array.isArray(entry.clients) ? entry.clients : [];
+    for (const c of entryClients) {
+      if (c && !seenClients.has(c)) {
+        seenClients.add(c);
+        allClients.push(c);
+      }
+    }
+
+    const firstLine = String(entry.message || '').split(/\r?\n/).map(s => s.trim()).find(Boolean) || '';
+    const lineBody = firstLine && firstLine !== entry.summary ? ` — ${firstLine}` : '';
+    summaryLines.push(`[${entry.time || shortTime}] ${entry.summary || entry.event}${lineBody}`);
+
+    if (Array.isArray(entry.items) && entry.items.length > 0) {
+      for (const item of entry.items) {
+        cardItems.push({
+          ...item,
+          statusColor: item.statusColor || color,
+          eventTime: item.eventTime || shortTime
+        });
+      }
+    } else {
+      cardItems.push({
+        name: entry.summary || entry.event || '状态通知',
+        statusLabel: entry.event || '状态通知',
+        statusColor: color,
+        eventTime: shortTime,
+        rows: entry.message ? [{ label: '详情', value: entry.message }] : []
+      });
+    }
+  }
+
+  const digestSeverity = getQuietDigestSeverity(queue);
+  const emoji = digestSeverity === 'danger' ? '❌' : (digestSeverity === 'warning' ? '⚠️' : (digestSeverity === 'success' ? '✅' : 'ℹ️'));
+  const msg = summaryLines.join('\n');
+
+  return {
+    msg,
+    context: {
+      event: messages.events.quietDigest || '夜间通知汇总',
+      eventKind: 'quiet_digest',
+      digestSeverity,
+      quietWindow: windowInfo.label,
+      firstSummary: queue[0]?.summary || '',
+      emoji,
+      clients: allClients,
+      count: queue.length,
+      message: msg,
+      time: formatNotificationTime(now, settings),
+      items: cardItems
+    }
+  };
+}
+
+async function dispatchOrQueueNotification(db, settings, msg, notificationContext = {}, options = {}) {
+  const now = Number(options?.now ?? Date.now());
+  const eventKind = String(notificationContext?.eventKind || '');
+  if (db && eventKind !== 'test' && isNotificationQuietTime(settings, now)) {
+    try {
+      return await enqueueQuietNotification(db, settings, msg, notificationContext, now);
+    } catch (e) {
+      console.error('[QuietHours] 暂存静默通知失败，降级即时发送:', e);
+    }
+  }
+  return await sendNotification(settings, msg, notificationContext);
+}
+
+export async function flushQuietNotificationQueue(db, options = {}) {
+  if (!db) return { flushed: 0, skipped: true };
+  const siteSettings = options.siteSettings ?? await loadSiteSettings(db);
+  if (!hasNotificationTarget(siteSettings)) return { flushed: 0, skipped: true };
+
+  const now = Number(options?.now ?? Date.now());
+  const force = Boolean(options?.force);
+
+  if (!force && !isNotificationQuietHoursEnabled(siteSettings)) {
+    return { flushed: 0, skipped: true, reason: 'disabled' };
+  }
+
+  if (!force && isNotificationQuietTime(siteSettings, now)) {
+    quietQueueKnownEmpty = false;
+    return { flushed: 0, skipped: true, reason: 'quiet_hours' };
+  }
+
+  if (!force && quietQueueKnownEmpty) {
+    return { flushed: 0, skipped: true, reason: 'known_empty' };
+  }
+
+  const queue = await loadQuietNotificationQueue(db);
+  if (queue.length === 0) {
+    quietQueueKnownEmpty = true;
+    return { flushed: 0, skipped: false, reason: 'empty' };
+  }
+
+  const payload = buildQuietDigestPayload(siteSettings, queue, now);
+  const err = await sendNotification(siteSettings, payload.msg, payload.context);
+  if (err) {
+    console.warn('[QuietHours] 早间汇总推送失败，保留队列待重试:', err);
+    quietQueueKnownEmpty = false;
+    return { flushed: 0, error: err, pending: queue.length };
+  }
+
+  await clearQuietNotificationQueue(db);
+  debug(`[QuietHours] 已汇总推送夜间暂存通知 ${queue.length} 条`);
+  return { flushed: queue.length };
 }
 
 export async function sendNotification(settings, msg, notificationContext = {}) {
@@ -1189,7 +1438,7 @@ export async function checkOfflineNodes(db, options = {}) {
         .map(n => `${n.name}  ${messages.lastReport(formatLastReportTime(n.lastReportTime, siteSettings))}`)
         .join('\n');
       const msg = nodeList;
-      await sendNotification(siteSettings, msg, {
+      await dispatchOrQueueNotification(db, siteSettings, msg, {
         event: messages.events.offline,
         eventKind: 'offline',
         emoji: '❌',
@@ -1212,7 +1461,7 @@ export async function checkOfflineNodes(db, options = {}) {
     if (recoveredNodes.length > 0) {
       const nodeList = recoveredNodes.map(n => n.name).join('\n');
       const msg = nodeList;
-      await sendNotification(siteSettings, msg, {
+      await dispatchOrQueueNotification(db, siteSettings, msg, {
         event: messages.events.recovered,
         eventKind: 'recovered',
         emoji: '✅',
@@ -1412,7 +1661,7 @@ export async function checkResourceAlerts(env, options = {}) {
 
     const notificationPayloads = buildResourceAlertNotificationPayloads(alertNodes, recoveredNodes, siteSettings);
     for (const payload of notificationPayloads) {
-      const notificationError = await sendNotification(siteSettings, payload.msg, payload.context);
+      const notificationError = await dispatchOrQueueNotification(db, siteSettings, payload.msg, payload.context);
       if (notificationError) {
         console.warn('[ResourceAlert] notification failed:', notificationError);
       }
@@ -1480,7 +1729,7 @@ export async function checkExpiringServers(db, options = {}) {
         const renewalList = renewedServers.map(s => `${s.name}  ${messages.renewedUntil(s.expire_date)}`).join('\n');
         debug(`[Cron] 发送自动续费成功通知: ${renewalList}`);
         try {
-          await sendNotification(siteSettings, renewalList, {
+          await dispatchOrQueueNotification(db, siteSettings, renewalList, {
             event: messages.events.renewed,
             eventKind: 'renewed',
             emoji: '✅',
@@ -1494,7 +1743,7 @@ export async function checkExpiringServers(db, options = {}) {
               statusLabel: '已自动续费',
               rows: [{ label: '新到期日', value: s.expire_date }]
             }))
-          });
+          }, { now });
         } catch (e) {
           console.error('自动续费成功通知发送失败:', e);
         }
@@ -1506,7 +1755,7 @@ export async function checkExpiringServers(db, options = {}) {
       const msg = serverList;
       debug(`[Cron] 发送到期提醒通知: ${msg}`);
       try {
-        await sendNotification(siteSettings, msg, {
+        await dispatchOrQueueNotification(db, siteSettings, msg, {
           event: messages.events.expiring,
           eventKind: 'expiring',
           emoji: '⚠️',
@@ -1524,7 +1773,7 @@ export async function checkExpiringServers(db, options = {}) {
               { label: '剩余时间', value: messages.daysLeft(s.days) }
             ]
           }))
-        });
+        }, { now });
       } catch (e) {
         console.error('服务器到期提醒通知发送失败:', e);
       }

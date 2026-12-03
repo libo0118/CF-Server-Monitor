@@ -13,7 +13,7 @@ import {
 
 export const APPEARANCE_FIELDS = ['site_title', 'custom_bg', 'custom_bg_mobile', 'favicon', 'custom_head', 'custom_script', 'csp_static', 'csp_api', 'display_mode', 'preferred_theme', 'default_language', 'theme_options'];
 
-export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password'];
+export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_quiet_hours_enabled', 'notification_quiet_start', 'notification_quiet_end', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password'];
 
 // 导出/导入服务器时一并迁移站点与外观设置。以下字段与当前部署的环境强绑定，
 // 直接覆盖会让目标站点无法登录、探针失联或告警错位，因此既不导出也不导入：
@@ -58,6 +58,9 @@ export const FRONTEND_WS_TIMEOUT_MINUTES_MAX = 1440;
 export const DEFAULT_NOTIFICATION_TIMEZONE = 'UTC';
 export { DEFAULT_NOTIFICATION_LANGUAGE };
 export const DEFAULT_EXPIRE_NOTIFICATION_TIME = '12';
+export const DEFAULT_NOTIFICATION_QUIET_HOURS_ENABLED = 'true';
+export const DEFAULT_NOTIFICATION_QUIET_START = '23';
+export const DEFAULT_NOTIFICATION_QUIET_END = '8';
 export const ALL_WSS_REPORT_HOURS = Object.freeze(Array.from({ length: 24 }, (_, hour) => hour));
 export const RESOURCE_ALERT_WINDOW_MIN = 5;
 export const RESOURCE_ALERT_WINDOW_MAX = 10;
@@ -137,6 +140,9 @@ const defaults = {
   notification_timezone: DEFAULT_NOTIFICATION_TIMEZONE,
   notification_language: DEFAULT_NOTIFICATION_LANGUAGE,
   expire_notification_time: DEFAULT_EXPIRE_NOTIFICATION_TIME,
+  notification_quiet_hours_enabled: DEFAULT_NOTIFICATION_QUIET_HOURS_ENABLED,
+  notification_quiet_start: DEFAULT_NOTIFICATION_QUIET_START,
+  notification_quiet_end: DEFAULT_NOTIFICATION_QUIET_END,
   notification_webhook_enabled: 'false',
   notification_webhook_url: '',
   notification_webhook_method: 'POST',
@@ -314,6 +320,16 @@ export function normalizeExpireNotificationTime(value) {
   return Number.isInteger(hour) && hour >= 0 && hour <= 23
     ? String(hour)
     : DEFAULT_EXPIRE_NOTIFICATION_TIME;
+}
+
+export function normalizeNotificationQuietHour(value, fallback = DEFAULT_NOTIFICATION_QUIET_START) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return String(fallback);
+  const legacyTimeMatch = raw.match(/^([01]?\d|2[0-3]):[0-5]\d$/);
+  const hour = Number(legacyTimeMatch ? legacyTimeMatch[1] : raw);
+  return Number.isInteger(hour) && hour >= 0 && hour <= 23
+    ? String(hour)
+    : String(fallback);
 }
 
 export function normalizeNotificationWebhookMethod(value) {
@@ -686,7 +702,13 @@ export function isWssReportEnabled(settings = {}, now = Date.now()) {
 // 这些字段是在旧版「逐 key 存 settings」方案废弃之后才加入的，库里不可能存在对应的旧行，
 // 因此缺失时直接回退默认值即可。把它们排除在 hasMissingFields 之外，避免老部署每次
 // 刷新设置缓存都多做一次 SELECT * FROM settings 的兼容查询。
-const LEGACY_FALLBACK_EXEMPT_FIELDS = new Set(['ua', 'app_password']);
+const LEGACY_FALLBACK_EXEMPT_FIELDS = new Set([
+  'ua',
+  'app_password',
+  'notification_quiet_hours_enabled',
+  'notification_quiet_start',
+  'notification_quiet_end'
+]);
 
 function hasMissingFields(source, fields) {
   if (!source || typeof source !== 'object') return true;
@@ -793,6 +815,18 @@ export async function loadSiteSettings(db, options = {}) {
     result.notification_timezone = normalizeNotificationTimezone(result.notification_timezone);
     result.notification_language = normalizeNotificationLanguage(result.notification_language);
     result.expire_notification_time = normalizeExpireNotificationTime(result.expire_notification_time);
+    result.notification_quiet_hours_enabled = normalizeBooleanSetting(
+      result.notification_quiet_hours_enabled,
+      defaults.notification_quiet_hours_enabled
+    );
+    result.notification_quiet_start = normalizeNotificationQuietHour(
+      result.notification_quiet_start,
+      DEFAULT_NOTIFICATION_QUIET_START
+    );
+    result.notification_quiet_end = normalizeNotificationQuietHour(
+      result.notification_quiet_end,
+      DEFAULT_NOTIFICATION_QUIET_END
+    );
     result.traffic_alert_threshold = normalizeTrafficAlertThreshold(result.traffic_alert_threshold);
     result.ua = sanitizeUserAgent(result.ua);
     result.app_password = normalizeAppPassword(result.app_password);
@@ -969,6 +1003,18 @@ export async function saveSiteOptions(db, updates) {
   siteOptions.notification_timezone = normalizeNotificationTimezone(siteOptions.notification_timezone);
   siteOptions.notification_language = normalizeNotificationLanguage(siteOptions.notification_language);
   siteOptions.expire_notification_time = normalizeExpireNotificationTime(siteOptions.expire_notification_time);
+  siteOptions.notification_quiet_hours_enabled = normalizeBooleanSetting(
+    siteOptions.notification_quiet_hours_enabled,
+    defaults.notification_quiet_hours_enabled
+  );
+  siteOptions.notification_quiet_start = normalizeNotificationQuietHour(
+    siteOptions.notification_quiet_start,
+    DEFAULT_NOTIFICATION_QUIET_START
+  );
+  siteOptions.notification_quiet_end = normalizeNotificationQuietHour(
+    siteOptions.notification_quiet_end,
+    DEFAULT_NOTIFICATION_QUIET_END
+  );
   siteOptions.traffic_alert_threshold = normalizeTrafficAlertThreshold(siteOptions.traffic_alert_threshold);
   siteOptions.ua = sanitizeUserAgent(siteOptions.ua);
   siteOptions.app_password = normalizeAppPassword(siteOptions.app_password);

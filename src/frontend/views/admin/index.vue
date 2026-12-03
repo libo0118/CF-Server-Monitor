@@ -747,6 +747,14 @@ const normalizeExpireNotificationTimeSetting = (value) => {
   return Number.isInteger(hour) && hour >= 0 && hour <= 23 ? String(hour) : '12'
 }
 
+const normalizeNotificationQuietHourSetting = (value, fallback) => {
+  const raw = String(value ?? '').trim()
+  if (!raw) return String(fallback)
+  const legacyTimeMatch = raw.match(/^([01]?\d|2[0-3]):[0-5]\d$/)
+  const hour = Number(legacyTimeMatch ? legacyTimeMatch[1] : raw)
+  return Number.isInteger(hour) && hour >= 0 && hour <= 23 ? String(hour) : String(fallback)
+}
+
 const normalizeLongHistoryPointsSetting = (value) => {
   const points = Number(value)
   return String(
@@ -1006,6 +1014,9 @@ const settings = ref({
   notification_timezone: 'UTC',
   notification_language: 'zh',
   expire_notification_time: '12',
+  notification_quiet_hours_enabled: true,
+  notification_quiet_start: '23',
+  notification_quiet_end: '8',
   notification_webhook_enabled: false,
   notification_webhook_url: '',
   notification_webhook_method: 'POST',
@@ -1554,6 +1565,11 @@ const loadSettings = async () => {
         notification_timezone: normalizeNotificationTimezoneSetting(settingsData.notification_timezone),
         notification_language: normalizeNotificationLanguageSetting(settingsData.notification_language),
         expire_notification_time: normalizeExpireNotificationTimeSetting(settingsData.expire_notification_time),
+        notification_quiet_hours_enabled: settingsData.notification_quiet_hours_enabled === undefined
+          ? true
+          : (settingsData.notification_quiet_hours_enabled === 'true' || settingsData.notification_quiet_hours_enabled === true),
+        notification_quiet_start: normalizeNotificationQuietHourSetting(settingsData.notification_quiet_start, '23'),
+        notification_quiet_end: normalizeNotificationQuietHourSetting(settingsData.notification_quiet_end, '8'),
         notification_webhook_enabled: settingsData.notification_webhook_enabled === 'true' || settingsData.notification_webhook_enabled === true,
         notification_webhook_url: settingsData.notification_webhook_url || '',
         notification_webhook_method: String(settingsData.notification_webhook_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST',
@@ -1757,6 +1773,9 @@ const saveSettings = async () => {
       notification_timezone: normalizeNotificationTimezoneSetting(settings.value.notification_timezone),
       notification_language: normalizeNotificationLanguageSetting(settings.value.notification_language),
       expire_notification_time: normalizeExpireNotificationTimeSetting(settings.value.expire_notification_time),
+      notification_quiet_hours_enabled: settings.value.notification_quiet_hours_enabled ? 'true' : 'false',
+      notification_quiet_start: normalizeNotificationQuietHourSetting(settings.value.notification_quiet_start, '23'),
+      notification_quiet_end: normalizeNotificationQuietHourSetting(settings.value.notification_quiet_end, '8'),
       notification_webhook_enabled: settings.value.notification_webhook_enabled ? 'true' : 'false',
       notification_webhook_url: settings.value.notification_webhook_url,
       notification_webhook_method: settings.value.notification_webhook_method === 'GET' ? 'GET' : 'POST',
