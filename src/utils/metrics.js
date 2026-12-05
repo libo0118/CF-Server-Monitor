@@ -288,6 +288,7 @@ export function mergeMetricsIntoServer(server, metrics) {
   server.cpu_cores = metrics.cpu_cores || 0;
   server.cpu_info = metrics.cpu_info || '';
   server.gpu_info = metrics.gpu_info || '';
+  server.sensors_info = metrics.sensors_info || '';
   server.arch = metrics.arch || '';
   server.os = metrics.os || '';
   server.kernel_version = metrics.kernel_version || '';

@@ -15,6 +15,7 @@ export const NUMERIC_METRIC_FIELDS = Object.freeze([
 export const HISTORY_ALL_QUERY_COLUMNS = Object.freeze([
   'cpu',
   'gpu_info',
+  'sensors_info',
   'ram_total',
   'ram_used',
   'disk_total',
@@ -130,6 +131,7 @@ export const HISTORY_TABLE_COLUMNS = Object.freeze([
   ['cpu_cores', 'INTEGER DEFAULT 0'],
   ['cpu_info', "TEXT DEFAULT ''"],
   ['gpu_info', "TEXT DEFAULT ''"],
+  ['sensors_info', "TEXT DEFAULT ''"],
   ['arch', "TEXT DEFAULT ''"],
   ['os', "TEXT DEFAULT ''"],
   ['kernel_version', "TEXT DEFAULT ''"],

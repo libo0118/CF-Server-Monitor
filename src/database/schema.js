@@ -242,37 +242,37 @@ export async function getMetricsHistory(
     'start:', new Date(queryStart).toISOString()
   );
 
-  let rawResult;
+  const runHistoryQuery = async () => {
+    if (useSparseSampling) {
+      // Long-range queries sample one complete row per time bucket via primary-key seeks.
+      // Computing an exact maximum for loss columns would require scanning every row in the bucket.
+      const queryEnd = sparseQueryEnd;
+      const firstRangeEnd = Math.min(
+        queryEnd,
+        queryStart + intervalMs
+      );
+      const idPrefix = getHistoryIdRange(historyInfo.partitionId).startId;
+      const sparseQuery = buildSparseHistoryQuery({
+        columns: sourceColumns,
+        queryStart,
+        queryEnd,
+        firstRangeEnd,
+        intervalMs,
+        idPrefix,
+        oldTableExists,
+        tableBoundary: thisSunday.getTime()
+      });
 
-  if (useSparseSampling) {
-    // Long-range queries sample one complete row per time bucket via primary-key seeks.
-    // Computing an exact maximum for loss columns would require scanning every row in the bucket.
-    const queryEnd = sparseQueryEnd;
-    const firstRangeEnd = Math.min(
-      queryEnd,
-      queryStart + intervalMs
-    );
-    const idPrefix = getHistoryIdRange(historyInfo.partitionId).startId;
-    const sparseQuery = buildSparseHistoryQuery({
-      columns: sourceColumns,
-      queryStart,
-      queryEnd,
-      firstRangeEnd,
-      intervalMs,
-      idPrefix,
-      oldTableExists,
-      tableBoundary: thisSunday.getTime()
-    });
+      debug('[History] SPARSE ID SAMPLING:', sparseQuery.bindValues.length, 'bind values');
+      const sparseResult = await db.prepare(sparseQuery.sql).bind(...sparseQuery.bindValues).all();
+      return {
+        ...sparseResult,
+        results: sparseResult.results
+          .filter(row => row.sample_json)
+          .map(row => JSON.parse(row.sample_json))
+      };
+    }
 
-    debug('[History] SPARSE ID SAMPLING:', sparseQuery.bindValues.length, 'bind values');
-    const sparseResult = await db.prepare(sparseQuery.sql).bind(...sparseQuery.bindValues).all();
-    rawResult = {
-      ...sparseResult,
-      results: sparseResult.results
-        .filter(row => row.sample_json)
-        .map(row => JSON.parse(row.sample_json))
-    };
-  } else {
     const sourceQueries = [];
     const bindValues = [];
 
@@ -287,7 +287,7 @@ export async function getMetricsHistory(
 
     bindValues.push(intervalMs);
 
-    rawResult = await db.prepare(`
+    return await db.prepare(`
       WITH history_rows AS (
         ${sourceQueries.join('\n        UNION ALL\n')}
       ),
@@ -313,6 +313,19 @@ export async function getMetricsHistory(
       FROM sampled
       WHERE rn = 1
     `).bind(...bindValues).all();
+  };
+
+  let rawResult;
+  try {
+    rawResult = await runHistoryQuery();
+  } catch (e) {
+    if (e?.message && /no such column/i.test(e.message)) {
+      console.warn('查询历史检测到缺失字段，尝试自动补全列...');
+      await addHistoryColumns(db);
+      rawResult = await runHistoryQuery();
+    } else {
+      throw e;
+    }
   }
 
   const result = rawResult.results.map(row => attachDiskMetricsObject(normalizeProbeMetricRow({
@@ -672,6 +685,7 @@ export async function saveMetricsHistory(db, serverId, historyPartitionId, metri
     parseInt(metrics.cpu_cores) || 0,
     metrics.cpu_info || '',
     Array.isArray(metrics.gpu_info) ? JSON.stringify(metrics.gpu_info) : (metrics.gpu_info || ''),
+    (metrics.sensors_info && typeof metrics.sensors_info === 'object') ? JSON.stringify(metrics.sensors_info) : (metrics.sensors_info || ''),
     metrics.arch || '',
     metrics.os || '',
     metrics.kernel_version || '',

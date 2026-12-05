@@ -72,6 +72,10 @@
           <span class="sysinfo-label">🎮 {{ trans.gpuInfo || 'GPU Info' }}</span>
           <span class="sysinfo-value sysinfo-small">{{ gpuInfoText }}</span>
         </div>
+        <div class="sysinfo-item" v-if="hasSensorsData">
+          <span class="sysinfo-label">🌡 {{ trans.sensorsInfo || 'Sensors' }}</span>
+          <span class="sysinfo-value sysinfo-small">{{ sensorsSummaryText }}</span>
+        </div>
         <div class="sysinfo-item">
           <span class="sysinfo-label">💾 {{ trans.totalDiskRam }}</span>
           <span class="sysinfo-value">{{ formatBytes(server.disk_total*1024*1024) }} / {{ formatBytes(server.ram_total*1024*1024) }}</span>
@@ -288,6 +292,54 @@
         </div>
         <div class="chart-body">
           <canvas ref="gpuPowerChartRef"></canvas>
+        </div>
+      </div>
+
+      <div class="chart-card" :class="{ 'full-width': isChartExpanded('temp') }" v-show="hasTempData">
+        <div class="chart-card-header">
+          <span class="chart-title">
+            <span class="chart-title-icon">▸</span>
+            {{ trans.temperatureMonitor || 'Temperature' }}
+          </span>
+          <div class="chart-header-actions">
+            <span class="chart-current-value">{{ tempCurrentText }}</span>
+            <ChartExpandButton :expanded="isChartExpanded('temp')" @toggle="toggleChartExpanded('temp')" />
+          </div>
+        </div>
+        <div class="chart-body">
+          <canvas ref="tempChartRef"></canvas>
+        </div>
+      </div>
+
+      <div class="chart-card" :class="{ 'full-width': isChartExpanded('fan') }" v-show="hasFanData">
+        <div class="chart-card-header">
+          <span class="chart-title">
+            <span class="chart-title-icon">▸</span>
+            {{ trans.fanSpeed || 'Fan Speed' }}
+          </span>
+          <div class="chart-header-actions">
+            <span class="chart-current-value">{{ fanCurrentText }}</span>
+            <ChartExpandButton :expanded="isChartExpanded('fan')" @toggle="toggleChartExpanded('fan')" />
+          </div>
+        </div>
+        <div class="chart-body">
+          <canvas ref="fanChartRef"></canvas>
+        </div>
+      </div>
+
+      <div class="chart-card" :class="{ 'full-width': isChartExpanded('power') }" v-show="hasPowerData">
+        <div class="chart-card-header">
+          <span class="chart-title">
+            <span class="chart-title-icon">▸</span>
+            {{ trans.powerDraw || 'Power Draw' }}
+          </span>
+          <div class="chart-header-actions">
+            <span class="chart-current-value">{{ powerCurrentText }}</span>
+            <ChartExpandButton :expanded="isChartExpanded('power')" @toggle="toggleChartExpanded('power')" />
+          </div>
+        </div>
+        <div class="chart-body">
+          <canvas ref="powerChartRef"></canvas>
         </div>
       </div>
 
@@ -654,6 +706,63 @@ const diskPercent = computed(() => {
 const diskIo = computed(() => hasValidDiskIoPayload(server.value) ? normalizeDiskIo(server.value) : EMPTY_DISK_IO)
 const hasGpuData = computed(() => gpuInfoList.value.length > 0)
 
+const parseSensorsInfo = (raw) => {
+  if (!raw) return null
+  let obj = raw
+  if (typeof raw === 'string') {
+    try { obj = JSON.parse(raw) } catch { return null }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null
+  const temps = Array.isArray(obj.temps) ? obj.temps.filter(t => t && Number.isFinite(Number(t.value))) : []
+  const fans = Array.isArray(obj.fans) ? obj.fans.filter(f => f && Number.isFinite(Number(f.rpm))) : []
+  const power = Array.isArray(obj.power) ? obj.power.filter(p => p && Number.isFinite(Number(p.watts))) : []
+  if (temps.length === 0 && fans.length === 0 && power.length === 0) return null
+  const cpuTemp = Number.isFinite(Number(obj.cpu_temp)) ? Number(obj.cpu_temp) : (temps[0] ? Number(temps[0].value) : null)
+  return { cpu_temp: cpuTemp, temps, fans, power }
+}
+
+const sensorsInfo = computed(() => parseSensorsInfo(server.value.sensors_info))
+const hasTempHistory = ref(false)
+const hasFanHistory = ref(false)
+const hasPowerHistory = ref(false)
+const hasSensorsData = computed(() => sensorsInfo.value !== null)
+const hasTempData = computed(() => (sensorsInfo.value?.temps?.length || 0) > 0 || hasTempHistory.value)
+const hasFanData = computed(() => (sensorsInfo.value?.fans?.length || 0) > 0 || hasFanHistory.value)
+const hasPowerData = computed(() => (sensorsInfo.value?.power?.length || 0) > 0 || hasPowerHistory.value)
+
+const sensorsSummaryText = computed(() => {
+  const s = sensorsInfo.value
+  if (!s) return 'N/A'
+  const parts = []
+  if (s.cpu_temp !== null) parts.push(`CPU ${s.cpu_temp.toFixed(1)}°C`)
+  const activeFans = s.fans.filter(f => Number(f.rpm) > 0)
+  if (activeFans.length > 0) {
+    const maxRpm = Math.max(...activeFans.map(f => Number(f.rpm)))
+    parts.push(`Fan ${maxRpm} RPM`)
+  }
+  const apu = s.power[0]
+  if (apu) parts.push(`${apu.name} ${Number(apu.watts).toFixed(1)} W`)
+  return parts.join(' · ') || 'N/A'
+})
+
+const tempCurrentText = computed(() => {
+  const s = sensorsInfo.value
+  if (!s || s.temps.length === 0) return 'N/A'
+  return s.temps.slice(0, 3).map(t => `${t.name} ${Number(t.value).toFixed(1)}°C`).join(' / ')
+})
+
+const fanCurrentText = computed(() => {
+  const s = sensorsInfo.value
+  if (!s || s.fans.length === 0) return 'N/A'
+  return s.fans.slice(0, 3).map(f => `${f.name} ${Math.round(Number(f.rpm))} RPM`).join(' / ')
+})
+
+const powerCurrentText = computed(() => {
+  const s = sensorsInfo.value
+  if (!s || s.power.length === 0) return 'N/A'
+  return s.power.map(p => `${p.name} ${Number(p.watts).toFixed(1)} W`).join(' / ')
+})
+
 const isExpired = computed(() => {
   if (!server.value.expire_date) return false
   const expTime = new Date(server.value.expire_date).getTime()
@@ -674,6 +783,9 @@ const gpuChartRef = ref(null)
 const gpuMemChartRef = ref(null)
 const gpuClockChartRef = ref(null)
 const gpuPowerChartRef = ref(null)
+const tempChartRef = ref(null)
+const fanChartRef = ref(null)
+const powerChartRef = ref(null)
 const ramChartRef = ref(null)
 const diskChartRef = ref(null)
 const diskIoChartRef = ref(null)
@@ -939,6 +1051,9 @@ const CHART_DEFS = [
   { key: 'gpuMem', ref: () => gpuMemChartRef.value, datasets: [], legend: true, tickFormat: (v) => formatBytes(v * 1024 * 1024) },
   { key: 'gpuClock', ref: () => gpuClockChartRef.value, datasets: [], unit: ' MHz', legend: true },
   { key: 'gpuPower', ref: () => gpuPowerChartRef.value, datasets: [], unit: ' W', legend: true },
+  { key: 'temp', ref: () => tempChartRef.value, datasets: [], unit: '°C', legend: true },
+  { key: 'fan', ref: () => fanChartRef.value, datasets: [], unit: ' RPM', legend: true },
+  { key: 'power', ref: () => powerChartRef.value, datasets: [], unit: ' W', legend: true },
   { key: 'ram', ref: () => ramChartRef.value, datasets: [ds('Memory', '#b392f0', { fill: true }), ds('Swap', '#ffb870', { fill: true })], unit: '%', legend: true },
   { key: 'disk', ref: () => diskChartRef.value, datasets: [ds('Disk', '#39d2c0', { fill: true })], unit: '%' },
   {
@@ -1027,6 +1142,83 @@ const rebuildGpuChartDatasets = () => {
     }
     chart.data.datasets = newDatasets
     chart.update('none')
+  }
+}
+
+const SENSOR_COLORS = ['#ff7b72', '#ffa657', '#00d4aa', '#4da6ff', '#b392f0', '#7ee787', '#56d4dd', '#f778ba']
+let lastTempSig = ''
+let lastFanSig = ''
+let lastPowerSig = ''
+
+const collectSensorCatalog = (rows) => {
+  const temps = new Map()
+  const fans = new Map()
+  const power = new Map()
+  const absorb = (raw) => {
+    const parsed = parseSensorsInfo(raw)
+    if (!parsed) return
+    for (const t of parsed.temps) if (!temps.has(String(t.id))) temps.set(String(t.id), t.name || String(t.id))
+    for (const f of parsed.fans) if (!fans.has(String(f.id))) fans.set(String(f.id), f.name || String(f.id))
+    for (const p of parsed.power) if (!power.has(String(p.id))) power.set(String(p.id), p.name || String(p.id))
+  }
+  absorb(server.value.sensors_info)
+  for (const row of rows || []) absorb(row?.sensors_info)
+  return { temps, fans, power }
+}
+
+const rebuildSensorsChartDatasets = (rows = []) => {
+  const { temps, fans, power } = collectSensorCatalog(rows)
+  const syncGroup = (chartKey, map, prevSig) => {
+    const entries = [...map.entries()]
+    const sig = entries.map(([id]) => id).join(',')
+    if (sig === prevSig) return sig
+    const chart = charts[chartKey]
+    if (!chart) return prevSig
+    chart.data.datasets = entries.length > 0
+      ? entries.map(([id, name], i) => {
+          const dataset = ds(name, SENSOR_COLORS[i % SENSOR_COLORS.length], { tension: 0.3 })
+          dataset.sensorId = id
+          return dataset
+        })
+      : [ds(chartKey, SENSOR_COLORS[0], { tension: 0.3 })]
+    chart.update('none')
+    return sig
+  }
+  lastTempSig = syncGroup('temp', temps, lastTempSig)
+  lastFanSig = syncGroup('fan', fans, lastFanSig)
+  lastPowerSig = syncGroup('power', power, lastPowerSig)
+}
+
+const sensorFieldAccessor = (group, sensorId, valueKey) => (d) => {
+  const parsed = parseSensorsInfo(d?.sensors_info)
+  if (!parsed) return null
+  const found = parsed[group].find(item => String(item.id) === String(sensorId))
+  if (!found) return null
+  const v = Number(found[valueKey])
+  return Number.isFinite(v) ? v : null
+}
+
+const appendSensorsCharts = (data, dataTimestamp) => {
+  const parsed = parseSensorsInfo(data?.sensors_info)
+  if (!parsed) return
+  rebuildSensorsChartDatasets([data])
+  if (parsed.temps.length > 0) hasTempHistory.value = true
+  if (parsed.fans.length > 0) hasFanHistory.value = true
+  if (parsed.power.length > 0) hasPowerHistory.value = true
+  for (const [chartKey, group, valueKey] of [['temp', 'temps', 'value'], ['fan', 'fans', 'rpm'], ['power', 'power', 'watts']]) {
+    const chart = charts[chartKey]
+    if (!chart) continue
+    for (let i = 0; i < chart.data.datasets.length; i++) {
+      const sid = chart.data.datasets[i].sensorId
+      if (!sid) continue
+      const found = parsed[group].find(item => String(item.id) === String(sid))
+      const val = found ? Number(found[valueKey]) : null
+      if (val === null || !Number.isFinite(val)) {
+        appendDataToChart(chart, i, dataTimestamp, null, false, true)
+      } else {
+        appendDataToChart(chart, i, dataTimestamp, val)
+      }
+    }
   }
 }
 
@@ -1384,6 +1576,19 @@ const loadAllHistory = async (hours) => {
           updateChartDataset(chart, i, allData, accessor)
         }
       }
+      rebuildSensorsChartDatasets(allData)
+      hasTempHistory.value = allData.some(r => (parseSensorsInfo(r.sensors_info)?.temps?.length || 0) > 0)
+      hasFanHistory.value = allData.some(r => (parseSensorsInfo(r.sensors_info)?.fans?.length || 0) > 0)
+      hasPowerHistory.value = allData.some(r => (parseSensorsInfo(r.sensors_info)?.power?.length || 0) > 0)
+      for (const [chartKey, group, valueKey] of [['temp', 'temps', 'value'], ['fan', 'fans', 'rpm'], ['power', 'power', 'watts']]) {
+        const chart = charts[chartKey]
+        if (!chart) continue
+        for (let i = 0; i < chart.data.datasets.length; i++) {
+          const sid = chart.data.datasets[i].sensorId
+          const accessor = sid ? sensorFieldAccessor(group, sid, valueKey) : () => null
+          updateChartDataset(chart, i, allData, accessor)
+        }
+      }
       updateChartDataset(charts.ram, 0, allData, percentAccessor('ram_used', 'ram_total'))
       updateChartDataset(charts.ram, 1, allData, percentAccessor('swap_used', 'swap_total'))
       updateChartDataset(charts.disk, 0, allData, percentAccessor('disk_used', 'disk_total'))
@@ -1530,7 +1735,7 @@ const appendDataToChart = (chart, datasetIndex, timestamp, value, isPing = false
 const STATIC_FIELDS = ['id', 'name', 'region', 'arch', 'os', 'kernel_version', 'cpu_info', 'cpu_cores', 'gpu_info', 'expire_date', 'server_group', 'traffic_limit', 'net_rx_monthly', 'net_tx_monthly', 'boot_time', 'timestamp', 'ip_v4', 'ip_v6']
 const REALTIME_SAMPLE_FIELDS = new Set([
   'cpu', 'ram_total', 'ram_used', 'swap_total', 'swap_used',
-  'net_in_speed', 'net_out_speed', 'disk'
+  'net_in_speed', 'net_out_speed', 'disk', 'sensors_info'
 ])
 const TIMING_FIELDS = new Set(['last_updated', 'sample_timestamp'])
 
@@ -1679,6 +1884,7 @@ const appendRealtimeSampleCharts = (data, dataTimestamp) => {
   appendDataToChart(charts.ram, 1, dataTimestamp, swapPercent)
   appendDataToChart(charts.net, 0, dataTimestamp, data.net_in_speed)
   appendDataToChart(charts.net, 1, dataTimestamp, data.net_out_speed)
+  appendSensorsCharts(data, dataTimestamp)
 }
 
 const appendDiskIoChart = (data, dataTimestamp) => {
@@ -1727,6 +1933,7 @@ const appendReportCharts = (data, dataTimestamp) => {
   }
 
   appendLoadChartData(dataTimestamp, data.load_avg)
+  appendSensorsCharts(data, dataTimestamp)
 }
 
 const appendReportChartsThrottled = (data, dataTimestamp) => {
@@ -1741,7 +1948,7 @@ const appendReportChartsThrottled = (data, dataTimestamp) => {
 const shouldMergeIncomingField = (key, mergeMode) => {
   if (STATIC_FIELDS.includes(key)) return false
   if (mergeMode === 'sample') return REALTIME_SAMPLE_FIELDS.has(key) || TIMING_FIELDS.has(key)
-  if (mergeMode === 'report') return isDiskIoField(key) || !REALTIME_SAMPLE_FIELDS.has(key)
+  if (mergeMode === 'report') return key === 'sensors_info' || isDiskIoField(key) || !REALTIME_SAMPLE_FIELDS.has(key)
   return true
 }
 
@@ -1822,7 +2029,7 @@ const initChartsOnMount = async () => {
 
   await nextTick()
   
-  const allRefsReady = cpuChartRef.value && gpuChartRef.value && gpuMemChartRef.value && gpuClockChartRef.value && gpuPowerChartRef.value && ramChartRef.value && diskChartRef.value && diskIoChartRef.value &&
+  const allRefsReady = cpuChartRef.value && gpuChartRef.value && gpuMemChartRef.value && gpuClockChartRef.value && gpuPowerChartRef.value && tempChartRef.value && fanChartRef.value && powerChartRef.value && ramChartRef.value && diskChartRef.value && diskIoChartRef.value &&
     netChartRef.value && procChartRef.value && connChartRef.value && pingChartRef.value && lossChartRef.value && loadChartRef.value
   
   if (allRefsReady) {
@@ -1918,7 +2125,7 @@ const init = async () => {
   document.addEventListener('visibilitychange', handleVisibility)
 }
 
-watch([cpuChartRef, gpuChartRef, gpuMemChartRef, gpuClockChartRef, gpuPowerChartRef, ramChartRef, diskChartRef, diskIoChartRef, netChartRef, procChartRef, connChartRef, pingChartRef, lossChartRef, loadChartRef], () => {
+watch([cpuChartRef, gpuChartRef, gpuMemChartRef, gpuClockChartRef, gpuPowerChartRef, tempChartRef, fanChartRef, powerChartRef, ramChartRef, diskChartRef, diskIoChartRef, netChartRef, procChartRef, connChartRef, pingChartRef, lossChartRef, loadChartRef], () => {
   if (!chartsReady.value) {
     initChartsOnMount()
   }
@@ -1933,6 +2140,9 @@ onUnmounted(() => {
   if (liveSocket) liveSocket.close()
   clearLatestReportReplayTimers()
   lastGpuSignature = ''
+  lastTempSig = ''
+  lastFanSig = ''
+  lastPowerSig = ''
   safeDestroyCharts()
 })
 </script>
